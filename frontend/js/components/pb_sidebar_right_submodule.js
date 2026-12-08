@@ -49,7 +49,7 @@ customElements.define(
       ].join("");
       const btn = $(".pb-update");
       btn.textContent = m.initialized
-        ? "Update to latest commit"
+        ? "Update"
         : "Clone and update";
       btn.title = "Fetch the remote and check out its newest commit";
       $(".pb-sub-note").textContent =

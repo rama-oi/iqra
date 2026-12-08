@@ -9,8 +9,16 @@ use crate::{Error, FileChange, Result, validate_ssh_url};
 
 /// The last lines of what git printed, which is where it says what went wrong.
 fn failure_text(stdout: &[u8], stderr: &[u8]) -> String {
-    let text = format!("{}\n{}", String::from_utf8_lossy(stdout), String::from_utf8_lossy(stderr));
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(stdout),
+        String::from_utf8_lossy(stderr)
+    );
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
     let tail = &lines[lines.len().saturating_sub(6)..];
     let joined = tail.join("\n");
     match joined.char_indices().nth(800) {
@@ -25,9 +33,10 @@ fn run(mut cmd: Command) -> Result<()> {
         .env("GIT_EDITOR", "true")
         .stdin(Stdio::null());
     let out = cmd.output().map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => {
-            Error::Git("The `git` command was not found. Install git and make it available to the service.".into())
-        }
+        std::io::ErrorKind::NotFound => Error::Git(
+            "The `git` command was not found. Install git and make it available to the service."
+                .into(),
+        ),
         _ => e.into(),
     })?;
     if out.status.success() {
@@ -36,9 +45,14 @@ fn run(mut cmd: Command) -> Result<()> {
     let mut text = failure_text(&out.stdout, &out.stderr);
     if text.is_empty() {
         text = "git failed without saying why.".into();
-    } else if text.to_ascii_lowercase().contains("bad owner or permissions") {
+    } else if text
+        .to_ascii_lowercase()
+        .contains("bad owner or permissions")
+    {
         let lower = text.to_ascii_lowercase();
-        let system = ["/nix/store/", "/etc/", "/usr/"].iter().any(|p| lower.contains(&format!("bad owner or permissions on {p}")));
+        let system = ["/nix/store/", "/etc/", "/usr/"]
+            .iter()
+            .any(|p| lower.contains(&format!("bad owner or permissions on {p}")));
         text.push_str(if system {
             "\nssh does not trust a system config file. That usually means the service runs in a sandbox where \
              root-owned files look foreign (systemd PrivateUsers= or DynamicUser=): run Iqra as your own user."
@@ -66,18 +80,26 @@ pub struct Ssh<'a> {
 pub fn write_ssh_config(dir: &Path) -> Result<std::path::PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join("ssh_config");
-    std::fs::write(&path, "# written by Iqra: used only when ssh distrusts the system config\nInclude ~/.ssh/config\n")?;
+    std::fs::write(
+        &path,
+        "# written by Iqra: used only when ssh distrusts the system config\nInclude ~/.ssh/config\n",
+    )?;
     Ok(path)
 }
 
 /// Runs a remote command; if ssh refuses a root-owned system file, runs it once more
 /// with the fallback config, which leaves the system config out.
 fn run_remote(ssh: Ssh<'_>, mut build: impl FnMut(Ssh<'_>) -> Command) -> Result<()> {
-    let plain = Ssh { fallback_config: None, ..ssh };
+    let plain = Ssh {
+        fallback_config: None,
+        ..ssh
+    };
     match run(build(plain)) {
         Err(Error::Git(text))
             if ssh.fallback_config.is_some()
-                && text.to_ascii_lowercase().contains("bad owner or permissions on /") =>
+                && text
+                    .to_ascii_lowercase()
+                    .contains("bad owner or permissions on /") =>
         {
             run(build(ssh))
         }
@@ -104,12 +126,31 @@ fn parse_github_login(output: &str) -> Option<String> {
 pub fn github_login(ssh: Ssh<'_>) -> Option<String> {
     ssh.key?;
     let probe = |ssh: Ssh<'_>| {
-        let script = format!("{} -T git@github.com", ssh_command(ssh.key, ssh.fallback_config));
-        let out = Command::new("sh").arg("-c").arg(script).stdin(Stdio::null()).output().ok()?;
-        Some(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+        let script = format!(
+            "{} -T git@github.com",
+            ssh_command(ssh.key, ssh.fallback_config)
+        );
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        Some(format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ))
     };
-    let text = probe(Ssh { fallback_config: None, ..ssh })?;
-    if ssh.fallback_config.is_some() && text.to_ascii_lowercase().contains("bad owner or permissions on /") {
+    let text = probe(Ssh {
+        fallback_config: None,
+        ..ssh
+    })?;
+    if ssh.fallback_config.is_some()
+        && text
+            .to_ascii_lowercase()
+            .contains("bad owner or permissions on /")
+    {
         return parse_github_login(&probe(ssh)?);
     }
     parse_github_login(&text)
@@ -180,7 +221,10 @@ fn clone_unchecked(url: &str, dest: &Path, ssh: Ssh<'_>) -> Result<()> {
 pub fn clone_ssh(url: &str, dest: &Path, ssh: Ssh<'_>) -> Result<()> {
     validate_ssh_url(url)?;
     if dest.exists() {
-        return Err(Error::Conflict(format!("The folder {} already exists.", dest.display())));
+        return Err(Error::Conflict(format!(
+            "The folder {} already exists.",
+            dest.display()
+        )));
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
@@ -213,7 +257,8 @@ pub fn commit(repo: &Path, message: &str, amend: bool) -> Result<()> {
 /// would be overwritten, and its message says which files.
 pub fn checkout(repo: &Path, target: &str, detach: bool) -> Result<()> {
     let target = target.trim();
-    let hex = target.len() >= 7 && target.len() <= 64 && target.chars().all(|c| c.is_ascii_hexdigit());
+    let hex =
+        target.len() >= 7 && target.len() <= 64 && target.chars().all(|c| c.is_ascii_hexdigit());
     if detach && !hex {
         return Err(Error::Invalid("That is not a commit hash.".into()));
     }
@@ -239,7 +284,9 @@ pub fn delete_branch(repo: &Path, name: &str, force: bool) -> Result<()> {
         return Err(Error::Invalid("That is not a branch name.".into()));
     }
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(repo).args(["branch", if force { "-D" } else { "-d" }, "--"]);
+    cmd.arg("-C")
+        .arg(repo)
+        .args(["branch", if force { "-D" } else { "-d" }, "--"]);
     cmd.arg::<&OsStr>(name.as_ref());
     run(cmd)
 }
@@ -307,8 +354,16 @@ pub fn unstage(repo: &Path, paths: &[String]) -> Result<()> {
 /// deleted. Staged changes are not touched, and neither are conflicted files. This
 /// cannot be undone.
 pub fn discard(repo: &Path, files: &[FileChange]) -> Result<()> {
-    let tracked: Vec<&str> = files.iter().filter(|f| f.status != "A" && f.status != "U").map(|f| f.path.as_str()).collect();
-    let untracked: Vec<&str> = files.iter().filter(|f| f.status == "A").map(|f| f.path.as_str()).collect();
+    let tracked: Vec<&str> = files
+        .iter()
+        .filter(|f| f.status != "A" && f.status != "U")
+        .map(|f| f.path.as_str())
+        .collect();
+    let untracked: Vec<&str> = files
+        .iter()
+        .filter(|f| f.status == "A")
+        .map(|f| f.path.as_str())
+        .collect();
     check_paths(&files.iter().map(|f| f.path.clone()).collect::<Vec<_>>())?;
     for chunk in tracked.chunks(200) {
         let mut cmd = git_in(repo);
@@ -330,7 +385,8 @@ pub fn update_submodule(repo: &Path, path: &str, ssh: Ssh<'_>) -> Result<()> {
     check_paths(&[path.to_string()])?;
     run_remote(ssh, |ssh| {
         let mut cmd = git_in(repo);
-        cmd.args(["submodule", "update", "--init", "--remote", "--"]).arg(path);
+        cmd.args(["submodule", "update", "--init", "--remote", "--"])
+            .arg(path);
         ssh_never_prompts(&mut cmd, ssh);
         cmd
     })
@@ -341,7 +397,9 @@ pub fn stash_push(repo: &Path, message: &str) -> Result<()> {
     // no --literal-pathspecs here: git passes it on to its own helpers, and the stash
     // then misses untracked files whose names look like patterns
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(repo).args(["stash", "push", "--include-untracked"]);
+    cmd.arg("-C")
+        .arg(repo)
+        .args(["stash", "push", "--include-untracked"]);
     let message = message.trim();
     if !message.is_empty() {
         cmd.arg("-m").arg::<&OsStr>(message.as_ref());
@@ -364,12 +422,21 @@ pub fn create_branch(repo: &Path, name: &str) -> Result<()> {
     if name.is_empty() || name.starts_with('-') || name.chars().any(|c| c.is_control()) {
         return Err(Error::Invalid("That is not a valid branch name.".into()));
     }
-    let valid = git_in(repo).args(["check-ref-format", "--branch"]).arg(name).output()?.status.success();
+    let valid = git_in(repo)
+        .args(["check-ref-format", "--branch"])
+        .arg(name)
+        .output()?
+        .status
+        .success();
     if !valid {
-        return Err(Error::Invalid(format!("\"{name}\" is not a valid branch name (no spaces, no \"..\", no ending \".\" or \".lock\").")));
+        return Err(Error::Invalid(format!(
+            "\"{name}\" is not a valid branch name (no spaces, no \"..\", no ending \".\" or \".lock\")."
+        )));
     }
     if local_branch_exists(repo, name) {
-        return Err(Error::Conflict(format!("A branch named \"{name}\" already exists.")));
+        return Err(Error::Conflict(format!(
+            "A branch named \"{name}\" already exists."
+        )));
     }
     let mut cmd = git_in(repo);
     cmd.args(["checkout", "-b"]).arg(name).arg("--");
@@ -401,7 +468,9 @@ pub enum MergeOutcome {
 pub fn merge(repo: &Path, source: &str, target: &str) -> Result<MergeOutcome> {
     for name in [source, target] {
         if name.is_empty() || name.starts_with('-') || !local_branch_exists(repo, name) {
-            return Err(Error::NotFound(format!("There is no branch named \"{name}\".")));
+            return Err(Error::NotFound(format!(
+                "There is no branch named \"{name}\"."
+            )));
         }
     }
     if source == target {
@@ -413,8 +482,15 @@ pub fn merge(repo: &Path, source: &str, target: &str) -> Result<MergeOutcome> {
             "You can't merge until you do something with your changed files: commit, stash or discard them first.".into(),
         ));
     }
-    if git_in(repo).args(["rev-parse", "-q", "--verify", "MERGE_HEAD"]).output()?.status.success() {
-        return Err(Error::Conflict("A merge is already in progress in this project. Finish or abort it first.".into()));
+    if git_in(repo)
+        .args(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+        .output()?
+        .status
+        .success()
+    {
+        return Err(Error::Conflict(
+            "A merge is already in progress in this project. Finish or abort it first.".into(),
+        ));
     }
 
     let ancestor = |a: &str, b: &str| {
@@ -429,13 +505,21 @@ pub fn merge(repo: &Path, source: &str, target: &str) -> Result<MergeOutcome> {
     if ancestor(source, target) {
         return Ok(MergeOutcome::UpToDate);
     }
-    let outcome = if ancestor(target, source) { MergeOutcome::FastForward } else { MergeOutcome::Merged };
+    let outcome = if ancestor(target, source) {
+        MergeOutcome::FastForward
+    } else {
+        MergeOutcome::Merged
+    };
 
     // where to return to if the merge has to be given up
-    let head = git_in(repo).args(["symbolic-ref", "--short", "-q", "HEAD"]).output()?;
+    let head = git_in(repo)
+        .args(["symbolic-ref", "--short", "-q", "HEAD"])
+        .output()?;
     let original = String::from_utf8_lossy(&head.stdout).trim().to_string();
     let original = if original.is_empty() {
-        String::from_utf8_lossy(&git_in(repo).args(["rev-parse", "HEAD"]).output()?.stdout).trim().to_string()
+        String::from_utf8_lossy(&git_in(repo).args(["rev-parse", "HEAD"]).output()?.stdout)
+            .trim()
+            .to_string()
     } else {
         original
     };
@@ -446,22 +530,38 @@ pub fn merge(repo: &Path, source: &str, target: &str) -> Result<MergeOutcome> {
     }
 
     let mut cmd = git_in(repo);
-    cmd.args(["merge", "--no-edit"]).arg(format!("refs/heads/{source}"));
-    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true").stdin(Stdio::null());
+    cmd.args(["merge", "--no-edit"])
+        .arg(format!("refs/heads/{source}"));
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_EDITOR", "true")
+        .stdin(Stdio::null());
     let out = cmd.output()?;
     if out.status.success() {
         return Ok(outcome);
     }
 
-    let conflicted = git_in(repo).args(["diff", "--name-only", "--diff-filter=U"]).output()?;
-    let files: Vec<String> = String::from_utf8_lossy(&conflicted.stdout).lines().map(str::to_string).collect();
+    let conflicted = git_in(repo)
+        .args(["diff", "--name-only", "--diff-filter=U"])
+        .output()?;
+    let files: Vec<String> = String::from_utf8_lossy(&conflicted.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
     let _ = git_in(repo).args(["merge", "--abort"]).output();
     if original != target {
-        let _ = git_in(repo).args(["checkout"]).arg(&original).arg("--").output();
+        let _ = git_in(repo)
+            .args(["checkout"])
+            .arg(&original)
+            .arg("--")
+            .output();
     }
     if files.is_empty() {
         let text = failure_text(&out.stdout, &out.stderr);
-        return Err(Error::Git(if text.is_empty() { "git could not merge.".into() } else { text }));
+        return Err(Error::Git(if text.is_empty() {
+            "git could not merge.".into()
+        } else {
+            text
+        }));
     }
     Err(Error::Conflict(format!(
         "Merging {source} into {target} stops on conflicts in: {}. Nothing was changed; resolve them in your editor or merge on the command line.",
@@ -474,13 +574,22 @@ pub fn merge(repo: &Path, source: &str, target: &str) -> Result<MergeOutcome> {
 /// conflicts is aborted so the project is exactly as it was.
 pub fn cherry_pick(repo: &Path, commit: &str) -> Result<()> {
     let commit = commit.trim();
-    let hex = commit.len() >= 7 && commit.len() <= 64 && commit.chars().all(|c| c.is_ascii_hexdigit());
+    let hex =
+        commit.len() >= 7 && commit.len() <= 64 && commit.chars().all(|c| c.is_ascii_hexdigit());
     if !hex {
         return Err(Error::Invalid("That is not a commit hash.".into()));
     }
     let object = format!("{commit}^{{commit}}");
-    if !git_in(repo).args(["rev-parse", "-q", "--verify"]).arg(&object).output()?.status.success() {
-        return Err(Error::NotFound("There is no such commit in this project.".into()));
+    if !git_in(repo)
+        .args(["rev-parse", "-q", "--verify"])
+        .arg(&object)
+        .output()?
+        .status
+        .success()
+    {
+        return Err(Error::NotFound(
+            "There is no such commit in this project.".into(),
+        ));
     }
     let porcelain = git_in(repo).args(["status", "--porcelain"]).output()?;
     if !porcelain.stdout.is_empty() {
@@ -489,21 +598,37 @@ pub fn cherry_pick(repo: &Path, commit: &str) -> Result<()> {
         ));
     }
     // a merge commit has several parents: which side to take is not a question for a button
-    let parents = git_in(repo).args(["rev-list", "--parents", "-n", "1"]).arg(&object).output()?;
-    if String::from_utf8_lossy(&parents.stdout).split_whitespace().count() > 2 {
-        return Err(Error::Invalid("That is a merge commit, and cherry picking merges is not supported.".into()));
+    let parents = git_in(repo)
+        .args(["rev-list", "--parents", "-n", "1"])
+        .arg(&object)
+        .output()?;
+    if String::from_utf8_lossy(&parents.stdout)
+        .split_whitespace()
+        .count()
+        > 2
+    {
+        return Err(Error::Invalid(
+            "That is a merge commit, and cherry picking merges is not supported.".into(),
+        ));
     }
 
     let mut cmd = git_in(repo);
     cmd.args(["cherry-pick"]).arg(commit);
-    cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true").stdin(Stdio::null());
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_EDITOR", "true")
+        .stdin(Stdio::null());
     let out = cmd.output()?;
     if out.status.success() {
         return Ok(());
     }
 
-    let conflicted = git_in(repo).args(["diff", "--name-only", "--diff-filter=U"]).output()?;
-    let files: Vec<String> = String::from_utf8_lossy(&conflicted.stdout).lines().map(str::to_string).collect();
+    let conflicted = git_in(repo)
+        .args(["diff", "--name-only", "--diff-filter=U"])
+        .output()?;
+    let files: Vec<String> = String::from_utf8_lossy(&conflicted.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
     let text = failure_text(&out.stdout, &out.stderr);
     let _ = git_in(repo).args(["cherry-pick", "--abort"]).output();
     if !files.is_empty() {
@@ -513,15 +638,23 @@ pub fn cherry_pick(repo: &Path, commit: &str) -> Result<()> {
         )));
     }
     if text.to_ascii_lowercase().contains("empty") {
-        return Err(Error::Conflict("Those changes are already in this branch, so there is nothing to pick.".into()));
+        return Err(Error::Conflict(
+            "Those changes are already in this branch, so there is nothing to pick.".into(),
+        ));
     }
-    Err(Error::Git(if text.is_empty() { "git could not cherry pick.".into() } else { text }))
+    Err(Error::Git(if text.is_empty() {
+        "git could not cherry pick.".into()
+    } else {
+        text
+    }))
 }
 
 /// Drops one stash entry without applying it. `id` is a stash ref like `stash@{2}`.
 pub fn stash_drop(repo: &Path, id: &str) -> Result<()> {
     let digits = id.strip_prefix("stash@{").and_then(|r| r.strip_suffix('}'));
-    if !digits.is_some_and(|d| !d.is_empty() && d.len() < 6 && d.chars().all(|c| c.is_ascii_digit())) {
+    if !digits
+        .is_some_and(|d| !d.is_empty() && d.len() < 6 && d.chars().all(|c| c.is_ascii_digit()))
+    {
         return Err(Error::Invalid("That is not a stash.".into()));
     }
     let mut cmd = Command::new("git");
@@ -539,11 +672,16 @@ fn split_remote_branch(repo: &Path, name: &str) -> Result<(String, String)> {
     let remotes = String::from_utf8_lossy(&out.stdout).into_owned();
     let found = remotes
         .lines()
-        .filter(|r| name.strip_prefix(*r).is_some_and(|rest| rest.starts_with('/') && rest.len() > 1))
+        .filter(|r| {
+            name.strip_prefix(*r)
+                .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+        })
         .max_by_key(|r| r.len())
         .map(|r| (r.to_string(), name[r.len() + 1..].to_string()));
     match found {
-        Some((_, branch)) if branch == "HEAD" => Err(Error::Invalid("That is not a remote branch.".into())),
+        Some((_, branch)) if branch == "HEAD" => {
+            Err(Error::Invalid("That is not a remote branch.".into()))
+        }
         Some(pair) => Ok(pair),
         None => Err(Error::Invalid("That is not a remote branch.".into())),
     }
@@ -575,27 +713,39 @@ pub fn delete_remote_branch(repo: &Path, name: &str, ssh: Ssh<'_>) -> Result<()>
     let (remote, branch) = split_remote_branch(repo, name)?;
     run_remote(ssh, |ssh| {
         let mut cmd = git_in(repo);
-        cmd.args(["push", "--delete"]).arg(&remote).arg("--").arg(&branch);
+        cmd.args(["push", "--delete"])
+            .arg(&remote)
+            .arg("--")
+            .arg(&branch);
         ssh_never_prompts(&mut cmd, ssh);
         cmd
     })
 }
 
-/// Fetches and fast-forwards the current branch. It never merges or rebases by
-/// itself: when the branches diverged, git's message says so.
+/// Fetches, then fast-forwards the current branch to its upstream: two steps behind one
+/// action. It never merges or rebases by itself: when the branches diverged, git's
+/// message says so. A failed fetch stops here.
 pub fn pull(repo: &Path, ssh: Ssh<'_>) -> Result<()> {
     run_remote(ssh, |ssh| {
         let mut cmd = git_in(repo);
-        cmd.args(["pull", "--ff-only"]);
+        cmd.arg("fetch");
         ssh_never_prompts(&mut cmd, ssh);
         cmd
-    })
+    })?;
+    let mut cmd = git_in(repo);
+    cmd.args(["merge", "--ff-only", "@{upstream}"]);
+    run(cmd)
 }
 
 /// Pushes the current branch; the first push of a branch sets its upstream on origin.
 pub fn push(repo: &Path, ssh: Ssh<'_>) -> Result<()> {
     let has_upstream = git_in(repo)
-        .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+        .args([
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ])
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
@@ -617,7 +767,12 @@ mod tests {
     #[test]
     fn refuses_https_before_running_git() {
         let dir = tempfile::tempdir().unwrap();
-        let err = clone_ssh("https://github.com/owner/repo.git", &dir.path().join("x"), Ssh::default()).unwrap_err();
+        let err = clone_ssh(
+            "https://github.com/owner/repo.git",
+            &dir.path().join("x"),
+            Ssh::default(),
+        )
+        .unwrap_err();
         assert!(matches!(err, Error::Invalid(_)));
         assert!(!dir.path().join("x").exists());
     }
@@ -632,9 +787,17 @@ mod tests {
     #[test]
     fn clone_runs_git_and_reports_its_failure() {
         let dir = tempfile::tempdir().unwrap();
-        let err = clone_unchecked("/definitely/not/a/repo", &dir.path().join("x"), Ssh::default()).unwrap_err();
+        let err = clone_unchecked(
+            "/definitely/not/a/repo",
+            &dir.path().join("x"),
+            Ssh::default(),
+        )
+        .unwrap_err();
         match err {
-            Error::Git(text) => assert!(text.to_lowercase().contains("does not exist") || text.contains("fatal"), "{text}"),
+            Error::Git(text) => assert!(
+                text.to_lowercase().contains("does not exist") || text.contains("fatal"),
+                "{text}"
+            ),
             other => panic!("{other:?}"),
         }
     }
@@ -644,8 +807,11 @@ mod tests {
         let src = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(src.path()).unwrap();
         let sig = git2::Signature::now("T", "t@example.com").unwrap();
-        let tree = repo.find_tree(repo.index().unwrap().write_tree_to(&repo).unwrap()).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[]).unwrap();
+        let tree = repo
+            .find_tree(repo.index().unwrap().write_tree_to(&repo).unwrap())
+            .unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
 
         let dest = tempfile::tempdir().unwrap();
         let target = dest.path().join("copy");
@@ -655,9 +821,15 @@ mod tests {
 
     #[test]
     fn long_output_is_cut_to_the_tail() {
-        let long = (0..20).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        let long = (0..20)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let text = failure_text(b"", long.as_bytes());
-        assert!(text.starts_with("line 14") && text.ends_with("line 19"), "{text}");
+        assert!(
+            text.starts_with("line 14") && text.ends_with("line 19"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -678,11 +850,22 @@ mod tests {
             let out = Command::new("git")
                 .arg("-C")
                 .arg(dir.path())
-                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
                 .args(args)
                 .output()
                 .unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
         git(&["init", "-q", "-b", "main"]);
@@ -705,8 +888,14 @@ mod tests {
     #[test]
     fn stage_and_unstage_need_files() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(matches!(stage(dir.path(), &[]).unwrap_err(), Error::Invalid(_)));
-        assert!(matches!(unstage(dir.path(), &["".into()]).unwrap_err(), Error::Invalid(_)));
+        assert!(matches!(
+            stage(dir.path(), &[]).unwrap_err(),
+            Error::Invalid(_)
+        ));
+        assert!(matches!(
+            unstage(dir.path(), &["".into()]).unwrap_err(),
+            Error::Invalid(_)
+        ));
     }
 
     #[test]
@@ -716,11 +905,22 @@ mod tests {
             let out = Command::new("git")
                 .arg("-C")
                 .arg(dir.path())
-                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
                 .args(args)
                 .output()
                 .unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
         git(&["init", "-q", "-b", "main"]);
@@ -741,7 +941,10 @@ mod tests {
         assert!(git(&["stash", "list"]).contains("wip"));
 
         stash_pop(dir.path()).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "two\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+            "two\n"
+        );
         assert!(dir.path().join("b[1].txt").exists());
         assert_eq!(git(&["stash", "list"]), "");
     }
@@ -753,11 +956,22 @@ mod tests {
             let out = Command::new("git")
                 .arg("-C")
                 .arg(dir)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
                 .args(args)
                 .output()
                 .unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
         let remote = tmp.path().join("remote.git");
@@ -770,20 +984,49 @@ mod tests {
         sh(&one, &["remote", "add", "origin", remote.to_str().unwrap()]);
         sh(&one, &["commit", "-q", "--allow-empty", "-m", "first"]);
         push(&one, Ssh::default()).unwrap(); // sets the upstream
-        sh(tmp.path(), &["clone", "-q", remote.to_str().unwrap(), two.to_str().unwrap()]);
+        sh(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                remote.to_str().unwrap(),
+                two.to_str().unwrap(),
+            ],
+        );
         sh(&one, &["commit", "-q", "--allow-empty", "-m", "second"]);
         push(&one, Ssh::default()).unwrap();
         pull(&two, Ssh::default()).unwrap();
         assert_eq!(sh(&two, &["log", "--format=%s", "-1"]), "second");
+
+        // diverged: the pull is refused and the local commit stays, but the fetch happened
+        sh(&one, &["commit", "-q", "--allow-empty", "-m", "third"]);
+        push(&one, Ssh::default()).unwrap();
+        sh(&two, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+        assert!(matches!(
+            pull(&two, Ssh::default()).unwrap_err(),
+            Error::Git(_)
+        ));
+        assert_eq!(sh(&two, &["log", "--format=%s", "-1"]), "mine");
+        assert_eq!(
+            sh(&two, &["log", "--format=%s", "-1", "origin/main"]),
+            "third"
+        );
     }
 
     #[test]
     fn ssh_command_offers_only_the_chosen_key_and_never_prompts() {
         let plain = ssh_command(None, None);
-        assert!(plain.contains("BatchMode=yes") && plain.contains("accept-new") && !plain.contains("-i "));
+        assert!(
+            plain.contains("BatchMode=yes")
+                && plain.contains("accept-new")
+                && !plain.contains("-i ")
+        );
 
         let with_key = ssh_command(Some(Path::new("/data/keys/id-1")), None);
-        assert!(with_key.starts_with("ssh -i '/data/keys/id-1' -o IdentitiesOnly=yes"), "{with_key}");
+        assert!(
+            with_key.starts_with("ssh -i '/data/keys/id-1' -o IdentitiesOnly=yes"),
+            "{with_key}"
+        );
         assert!(with_key.contains("BatchMode=yes"));
     }
 
@@ -792,7 +1035,11 @@ mod tests {
         assert_eq!(shell_quote("/a b/it's"), r#"'/a b/it'\''s'"#);
         let cmd = ssh_command(Some(Path::new("/x'; touch /tmp/pwned; '")), None);
         // run it through a real shell: ssh is replaced by echo, so we see the argv
-        let out = Command::new("sh").arg("-c").arg(cmd.replacen("ssh", "printf '%s\\n'", 1)).output().unwrap();
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(cmd.replacen("ssh", "printf '%s\\n'", 1))
+            .output()
+            .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.contains("/x'; touch /tmp/pwned; '"), "{text}");
         assert!(!Path::new("/tmp/pwned").exists());
@@ -801,7 +1048,13 @@ mod tests {
     #[test]
     fn the_chosen_key_reaches_git_as_ssh_command() {
         let mut cmd = Command::new("git");
-        ssh_never_prompts(&mut cmd, Ssh { key: Some(Path::new("/k")), fallback_config: None });
+        ssh_never_prompts(
+            &mut cmd,
+            Ssh {
+                key: Some(Path::new("/k")),
+                fallback_config: None,
+            },
+        );
         let env: Vec<_> = cmd.get_envs().collect();
         let (_, v) = env.iter().find(|(k, _)| *k == "GIT_SSH_COMMAND").unwrap();
         assert!(v.unwrap().to_string_lossy().contains("-i '/k'"));
@@ -821,22 +1074,34 @@ mod tests {
             c.args(["-c", script]);
             c
         };
-        let with = Ssh { key: None, fallback_config: Some(cfg) };
+        let with = Ssh {
+            key: None,
+            fallback_config: Some(cfg),
+        };
         assert!(run_remote(with, build).is_ok());
         // without a fallback config there is nothing to retry with: the error surfaces, with the right hint
         let err = run_remote(Ssh::default(), build).unwrap_err().to_string();
-        assert!(err.contains("Bad owner") && err.contains("PrivateUsers"), "{err}");
+        assert!(
+            err.contains("Bad owner") && err.contains("PrivateUsers"),
+            "{err}"
+        );
     }
 
     #[test]
     fn other_failures_are_not_retried() {
         let mut calls = 0;
-        let r = run_remote(Ssh { key: None, fallback_config: Some(Path::new("/c")) }, |_| {
-            calls += 1;
-            let mut c = Command::new("sh");
-            c.args(["-c", "echo 'Permission denied (publickey).' >&2; exit 1"]);
-            c
-        });
+        let r = run_remote(
+            Ssh {
+                key: None,
+                fallback_config: Some(Path::new("/c")),
+            },
+            |_| {
+                calls += 1;
+                let mut c = Command::new("sh");
+                c.args(["-c", "echo 'Permission denied (publickey).' >&2; exit 1"]);
+                c
+            },
+        );
         assert!(r.is_err());
         assert_eq!(calls, 1);
     }
@@ -845,7 +1110,11 @@ mod tests {
     fn fallback_config_includes_the_users_own_config_only() {
         let dir = tempfile::tempdir().unwrap();
         let path = write_ssh_config(dir.path()).unwrap();
-        assert!(std::fs::read_to_string(&path).unwrap().contains("Include ~/.ssh/config"));
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("Include ~/.ssh/config")
+        );
         assert!(ssh_command(None, Some(&path)).starts_with("ssh -F '"));
     }
 
